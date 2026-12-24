@@ -1,0 +1,44 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt ruff
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Train model
+        run: python -m ml.train --model-path /tmp/fraud_model.joblib --metrics-path /tmp/metrics.json
+
+      - name: Start API and database
+        run: docker compose up -d --build --wait
+
+      - name: Smoke test
+        run: |
+          curl -fsS http://localhost:8000/health
+          curl -fsS -X POST http://localhost:8000/api/v1/score \
+            -H "X-API-Key: dev-client-key" -H "Content-Type: application/json" \
+            -d '{"transaction_id":"CI-1","account_id":"ACC-1","amount":2500,"currency":"LKR","merchant_category":"grocery","channel":"pos","country":"LK","home_country":"LK","device_id":"d-1","transaction_time":"2026-12-14T10:15:00+05:30"}'
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs api
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
